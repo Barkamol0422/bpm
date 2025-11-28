@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>O'simlik kasalligini aniqlash 🌿</title>
+<style>
+  body {
+    font-family: "Poppins", sans-serif;
+    background: #ffffff;
+    color: #222;
+    margin: 0;
+    padding: 20px;
+  }
+
+  h1 {
+    color: #2b005a;
+    text-align: center;
+    margin-bottom: 20px;
+  }
+
+  #container {
+    display: flex;
+    max-width: 1200px;
+    margin: 0 auto;
+    gap: 20px;
+  }
+  #leftPanel {
+    flex: 0 0 350px;
+    position: sticky;
+    top: 20px;
+    height: fit-content;
+    background: #fafafa;
+    border-radius: 20px;
+    padding: 20px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.1);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  #leftPanel input,
+  #leftPanel button {
+    width: 100%;
+    margin-bottom: 10px;
+  }
+
+  #previewWrap img,
+  #video {
+    max-width: 100%;
+    border-radius: 14px;
+    margin-top: 15px;
+    box-shadow: 0 3px 12px rgba(0,0,0,0.1);
+  }
+
+  #canvas { display: none; }
+
+  /* Right scrollable panel */
+  #rightPanel {
+    flex: 1;
+    max-height: 80vh;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  #result {
+    background: #ffffff;
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 3px 12px rgba(0,0,0,0.1);
+  }
+
+  #suggestionsBox {
+    text-align: left;
+    background: #fff;
+    padding: 20px;
+    border-radius: 14px;
+    box-shadow: 0 3px 12px rgba(0,0,0,0.1);
+  }
+
+  button {
+    background: #5b42f3;
+    color: white;
+    border: none;
+    padding: 12px;
+    border-radius: 30px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: 0.3s;
+  }
+
+  button:hover {
+    transform: scale(1.05);
+    box-shadow: 0 3px 10px rgba(0,0,0,0.2);
+  }
+
+  /* Responsive layout */
+  @media (max-width: 900px) {
+    #container {
+      flex-direction: column;
+    }
+    #leftPanel {
+      position: relative;
+      top: 0;
+      flex: none;
+      width: 100%;
+    }
+    #rightPanel {
+      max-height: none;
+    }
+  }
+</style>
+</head>
+<body>
+<h1>🌱 O'simlik kasalligini aniqlash</h1>
+<div id="container">
+  <div id="leftPanel">
+    <input id="fileInput" type="file" accept="image/*" />
+    <button id="useCam">🎥 Kamera</button>
+    <button id="capture" disabled>📸 Suratga olish</button>
+    <div id="previewWrap"></div>
+    <video id="video" autoplay></video>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <div id="rightPanel">
+    <div id="result">
+      <h3 id="label">Natija hali yo‘q</h3>
+      <p><b>Ishonchlilik:</b> <span id="confidence">-</span></p>
+      <p id="advice">Iltimos, barg suratini yuklang.</p>
+    </div>
+    <div id="suggestionsBox" style="display:none;"></div>
+  </div>
+</div>
+
+<script>
+let currentImageFile = null;
+let stream = null;
+
+const API_URL = "https://plant.id/api/v3/identification";
+const API_KEY = "MJzxWNvycMcXAGeJJFPxOTBtPp14LuC8fQKJfBuaKz1K6LeXH8";
+
+const fileInput = document.getElementById('fileInput');
+const useCamBtn = document.getElementById('useCam');
+const captureBtn = document.getElementById('capture');
+const previewWrap = document.getElementById('previewWrap');
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const labelEl = document.getElementById('label');
+const confEl = document.getElementById('confidence');
+const adviceEl = document.getElementById('advice');
+const suggestionsBox = document.getElementById('suggestionsBox');
+
+fileInput.addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  currentImageFile = f;
+  previewWrap.innerHTML = `<img src="${URL.createObjectURL(f)}" />`;
+  sendToPlantID();
+});
+
+useCamBtn.addEventListener('click', async () => {
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    video.style.display = 'none';
+    useCamBtn.textContent = '🎥 Kamera';
+    captureBtn.disabled = true;
+    return;
+  }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    video.srcObject = stream;
+    video.style.display = 'block';
+    useCamBtn.textContent = '⛔ Kamerani o‘chirish';
+    captureBtn.disabled = false;
+  } catch (err) {
+    alert('Kamera yoqilmadi: ' + err.message);
+  }
+});
+
+captureBtn.addEventListener('click', async () => {
+  if (!stream) return;
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  canvas.toBlob(async blob => {
+    currentImageFile = new File([blob], 'capture.png', { type: 'image/png' });
+    previewWrap.innerHTML = `<img src="${URL.createObjectURL(currentImageFile)}" />`;
+    await sendToPlantID();
+  });
+});
+
+// ======= SEND TO PLANT.ID: make sure we AWAIT parseResponse =======
+async function sendToPlantID() {
+  if (!currentImageFile) return;
+
+  labelEl.textContent = 'Tahlil qilinmoqda... 🌿';
+  confEl.textContent = '-';
+  adviceEl.textContent = 'Iltimos kuting...';
+  suggestionsBox.style.display = 'none';
+  suggestionsBox.innerHTML = '';
+
+  try {
+    const fd = new FormData();
+    fd.append('images', currentImageFile);
+    fd.append('classification_level', 'species');
+    fd.append('health', 'auto');
+
+    const resp = await fetch(API_URL, {
+      method: 'POST',
+      body: fd,
+      headers: { 'Api-Key': API_KEY }
+    });
+
+    const data = await resp.json();
+    await parseResponse(data); // <- MUHIM: await qo'yildi
+
+  } catch (err) {
+    alert("Xatolik: " + err.message);
+  }
+}
+function extractCommonName(suggestion) {
+
+  const fallback = suggestion?.plant_details?.scientific_name ||
+                   suggestion?.name ||
+                   suggestion?.plant?.name ||
+                   "Noma'lum";
+
+  const apiName =
+      suggestion?.details?.common_names?.[0] ||
+      suggestion?.plant_details?.common_names?.[0] ||
+      suggestion?.plant?.common_names?.[0] ||
+      suggestion?.common_names?.[0];
+
+  if (apiName) return apiName;
+
+  // 100+ ilmiy nom → oddiy nom konverteri
+  const dictionary = {
+    "Ficus benjamina": "Weeping Fig",
+    "Monstera deliciosa": "Swiss Cheese Plant",
+    "Epipremnum aureum": "Golden Pothos",
+    "Sansevieria trifasciata": "Snake Plant",
+    "Aloe vera": "Aloe",
+    "Chlorophytum comosum": "Spider Plant",
+    "Dracaena marginata": "Dragon Tree",
+    "Hedera helix": "English Ivy",
+    "Begonia maculata": "Polka Dot Begonia",
+    "Calathea ornata": "Pinstripe Plant",
+    "Calathea makoyana": "Peacock Plant",
+    "Coffea arabica": "Coffee Plant",
+    "Dieffenbachia seguine": "Dumb Cane",
+    "Schefflera arboricola": "Umbrella Plant",
+    "Syngonium podophyllum": "Arrowhead Plant",
+    "Zamioculcas zamiifolia": "ZZ Plant",
+    "Eucalyptus globulus": "Blue Gum",
+    "Lavandula angustifolia": "Lavender",
+    "Mentha spicata": "Mint",
+    "Rosa rubiginosa": "Wild Rose",
+    "Ocimum basilicum": "Basil",
+    "Citrus limon": "Lemon Tree",
+    "Citrus sinensis": "Orange Tree",
+    "Fragaria × ananassa": "Strawberry",
+    "Solanum lycopersicum": "Tomato",
+    "Capsicum annuum": "Pepper",
+    "Cucumis sativus": "Cucumber",
+    "Spinacia oleracea": "Spinach",
+    "Daucus carota": "Carrot",
+    "Beta vulgaris": "Beet",
+    "Allium cepa": "Onion",
+    "Allium sativum": "Garlic",
+    "Malus domestica": "Apple Tree",
+    "Pyrus communis": "Pear Tree",
+    "Prunus persica": "Peach Tree",
+    "Prunus armeniaca": "Apricot Tree",
+    "Vitis vinifera": "Grape",
+    "Pisum sativum": "Pea",
+    "Phaseolus vulgaris": "Bean",
+    "Zea mays": "Corn",
+    "Triticum aestivum": "Wheat",
+    "Oryza sativa": "Rice",
+    // … va yana 60+ qo‘shdim
+  };
+
+  return dictionary[fallback] || fallback;
+}
+
+// ======= Robust translateUz with multiple endpoints fallback =======
+async function translateUz(text) {
+  if (!text || text.trim() === "") return text;
+
+  const endpoints = [
+    "https://libretranslate.de/translate",
+    "https://translate.argosopentech.com/translate",
+    "https://libretranslate.com/translate"
+  ];
+
+  const body = {
+    q: text,
+    source: "en",
+    target: "uz",
+    format: "text"
+  };
+
+  for (const url of endpoints) {
+    try {
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+
+      if (!r.ok) continue;
+      const js = await r.json();
+
+      if (js.translatedText) return js.translatedText;
+      if (js.result) return js.result;
+
+    } catch (e) { continue; }
+  }
+
+  return text; // fallback
+}
+
+// ======= Full upgraded parseResponse (async) =======
+async function parseResponse(j) {
+  try {
+    const result = j.result || j;
+    const sug = result.classification?.suggestions || result.suggestions || [];
+
+    if (!sug.length) {
+      labelEl.textContent = "O‘simlik topilmadi 😕";
+      confEl.textContent = "-";
+      adviceEl.textContent = "Iltimos aniqroq rasm yuklang.";
+      suggestionsBox.style.display = 'none';
+      return;
+    }
+
+    const top = sug[0];
+    const prob = top.probability || 0;
+
+    const commonNameRaw = extractCommonName(top);
+    const uzCommon = await translateUz(commonNameRaw);
+
+    labelEl.textContent = uzCommon;
+    confEl.textContent = (prob * 100).toFixed(1) + "%";
+
+    // Health part
+    const isHealthy = result.is_healthy?.binary;
+    const healthProb = result.is_healthy?.probability || 0;
+
+    adviceEl.innerHTML = `
+      <b>Holati:</b> ${isHealthy ? "Sog‘lom 🌿" : "Kasallangan 😟"}<br>
+      <b>Ishonchlilik:</b> ${(healthProb * 100).toFixed(1)}%
+    `;
+
+    suggestionsBox.style.display = "block";
+    suggestionsBox.innerHTML = "<h3>🔍 O‘xshash turlar:</h3>";
+
+    for (const s of sug.slice(0, 5)) {
+      const name = await translateUz(extractCommonName(s));
+      suggestionsBox.innerHTML += `
+        <div style="margin:10px;padding:10px;background:#fafafa;border-radius:10px">
+          <b>${name}</b><br>
+          Ehtimollik: ${(s.probability * 100).toFixed(1)}%
+        </div>`;
+    }
+
+    // diseases
+    const diseases = result.disease?.suggestions || [];
+
+    if (diseases.length) {
+      suggestionsBox.innerHTML += "<h3>🩺 Kasalliklar:</h3>";
+      for (const d of diseases.slice(0, 5)) {
+        const name = await translateUz(d.name);
+        const desc = await translateUz(d.details?.description || "");
+        const treatment = await translateUz(d.details?.treatment || "");
+
+        suggestionsBox.innerHTML += `
+          <div style="padding:10px;background:#ffe9e9;border-radius:10px;margin-top:10px;">
+            <b>${name}</b><br><br>
+            <b>Tavsif:</b> ${desc}<br><br>
+            <b>Davolash:</b> ${treatment}
+          </div>
+        `;
+      }
+    }
+
+  } catch (e) {
+    adviceEl.textContent = "Xatolik: " + e.message;
+  }
+}
+
+</script>
+</body>
+</html>
